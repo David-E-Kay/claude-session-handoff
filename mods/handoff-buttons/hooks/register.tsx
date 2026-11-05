@@ -101,16 +101,16 @@ async function lastReplyIsHandoff($: Engine) {
   return false
 }
 
-// A session the phone started has its Remote Control id only in the desktop app's record of it, under a claude_* folder in %LOCALAPPDATA%\Claude-Data.
+// The desktop app's record of this session, under a claude_* folder in %LOCALAPPDATA%\Claude-Data. It alone has the sidebar's automatic name, and the Remote Control id of a session the phone started.
 // CLAUDE_CODE_EXECPATH would name that folder, but Claude Code sets it only for the shells it starts, not in its own environment, where a mod runs.
-// ponytail: that record is the app's own bookkeeping; if an update moves it, phone-started posts lose their link again
-async function desktopBridgeId($: Engine) {
+// ponytail: that record is the app's own bookkeeping; if an update moves it, posts lose those names and phone-started links again
+async function desktopRecord($: Engine) {
   const appData = await $.env.get('LOCALAPPDATA').catch(() => undefined)
   const account = await $.env.get('CLAUDE_CODE_ACCOUNT_UUID').catch(() => undefined)
   const org = await $.env.get('CLAUDE_CODE_ORGANIZATION_UUID').catch(() => undefined)
   const host = await $.env.get('CLAUDE_CODE_HOST_SESSION_ID').catch(() => undefined)
   if (!appData || !account || !org || !host) {
-    return ''
+    return {}
   }
   const data = `${appData}\\Claude-Data`
   for (const dir of await $.fs.list(data).catch(() => [])) {
@@ -119,13 +119,13 @@ async function desktopBridgeId($: Engine) {
     }
     const text = await $.fs.read(`${data}\\${dir.name}\\claude-code-sessions\\${account}\\${org}\\${host}.json`).catch(() => '')
     try {
-      return String(JSON.parse(text).bridgeSessionIds?.at(-1) ?? '')
+      return JSON.parse(text)
     } catch {}
   }
-  return ''
+  return {}
 }
 
-// The Discord text: the session's newest name, and its Remote Control link, which the phone app opens. Either is left out when neither the transcript nor the desktop app has one.
+// The Discord text: the session's name as the sidebar shows it, else the transcript's newest, and its Remote Control link, which the phone app opens. Either is left out when neither the transcript nor the desktop app has one.
 // The link's id is the Remote Control record's, `cse_` swapped for `session_`.
 async function discordText($: Engine) {
   const path = await read($, transcriptPath)
@@ -146,7 +146,9 @@ async function discordText($: Engine) {
       id = String(entry.bridgeSessionId)
     }
   }
-  id ||= await desktopBridgeId($)
+  const record = await desktopRecord($)
+  title = record.title || title
+  id ||= String(record.bridgeSessionIds?.at(-1) ?? '')
   const link = id ? `\n<https://claude.ai/code/${id.replace(/^cse_/, 'session_')}>` : '' // <> stops Discord's preview card
   return `${title ? `**${title}**: ` : ''}${ALARM}${link}`
 }

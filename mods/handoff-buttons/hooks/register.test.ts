@@ -554,9 +554,7 @@ const DESKTOP_ENV: Record<string, string> = {
 }
 const DESKTOP_RECORD = 'C:\\AppData\\Claude-Data\\claude_x\\claude-code-sessions\\acct\\org\\local_s1.json'
 
-test('started from the phone: the Discord link comes from the desktop app\'s record', { options: { discordWebhook: 'https://discord.test/hook' } }, async ($, on) => {
-  const clock = mock.clock(on, { now: 1_000_000 })
-  const sent = engine(on, 105_000)
+const desktop = (on: any, record: object, lines: string[]) => {
   on('env.get', (_$: any, e: any) => ({ value: DESKTOP_ENV[e.name] }))
   on('fs.list', (_$: any, e: any) => {
     if (e.path !== 'C:\\AppData\\Claude-Data') {
@@ -567,17 +565,44 @@ test('started from the phone: the Discord link comes from the desktop app\'s rec
   })
   on('fs.read', (_$: any, e: any) => {
     if (e.path === DESKTOP_RECORD) {
-      return { value: JSON.stringify({ bridgeSessionIds: ['cse_OLD', 'cse_01PHONE'] }) }
+      return { value: JSON.stringify(record) }
     }
     if (e.path.endsWith('T.jsonl')) {
-      return { value: [cached(0, 900), titled('Fix the parser')].join('\n') + '\n' }
+      return { value: lines.join('\n') + '\n' }
     }
     throw new Error('ENOENT')
   })
+}
+
+test('started from the phone: the Discord link comes from the desktop app\'s record', { options: { discordWebhook: 'https://discord.test/hook' } }, async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  const sent = engine(on, 105_000)
+  desktop(on, { bridgeSessionIds: ['cse_OLD', 'cse_01PHONE'] }, [cached(0, 900), titled('Fix the parser')])
   await $.classic.SessionStart({ source: 'resume', transcript_path: 'T.jsonl' })
   await $.turn.complete(reply())
   await clock.advance(50 * MIN)
   expect(JSON.parse(sent.posts[0].init.body)).toEqual({ content: `**Fix the parser**: ${ALARM}\n<https://claude.ai/code/session_01PHONE>` })
+})
+
+// The app's automatic names are written only to its own record, not the transcript.
+test('named only by the desktop app: the Discord post still carries the name', { options: { discordWebhook: 'https://discord.test/hook' } }, async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  const sent = engine(on, 105_000)
+  desktop(on, { title: 'Sidebar name' }, [cached(0, 900)])
+  await $.classic.SessionStart({ source: 'resume', transcript_path: 'T.jsonl' })
+  await $.turn.complete(reply())
+  await clock.advance(50 * MIN)
+  expect(JSON.parse(sent.posts[0].init.body)).toEqual({ content: `**Sidebar name**: ${ALARM}` })
+})
+
+test('the desktop app\'s name beats an older one in the transcript', { options: { discordWebhook: 'https://discord.test/hook' } }, async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  const sent = engine(on, 105_000)
+  desktop(on, { title: 'Sidebar name' }, [cached(0, 900), titled('Older name')])
+  await $.classic.SessionStart({ source: 'resume', transcript_path: 'T.jsonl' })
+  await $.turn.complete(reply())
+  await clock.advance(50 * MIN)
+  expect(JSON.parse(sent.posts[0].init.body)).toEqual({ content: `**Sidebar name**: ${ALARM}` })
 })
 
 test('an unreadable transcript falls back to the hour', async ($, on) => {
