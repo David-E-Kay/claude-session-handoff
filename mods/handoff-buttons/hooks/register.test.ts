@@ -25,19 +25,19 @@ function engine(on: any, tokens: number, rateLimits: { kind: string, percentUsed
 }
 
 for (const surface of ['terminal', 'desktop'] as const) {
-  test(`${surface}: nothing under 150k`, async ($, on) => {
+  test(`${surface}: nothing under 190k`, async ($, on) => {
     mock.clock(on, { now: 1_000_000 })
-    engine(on, 149_999)
+    engine(on, 189_999)
     const ui = await $.ui.mount({ ...BAND, surface })
     expect(await ui.find({ key: 'handoff' })).toBeUndefined()
     expect(await ui.find({ key: 'resume' })).toBeUndefined()
   })
 
-  test(`${surface}: handoff button at 150k runs the skill`, async ($, on) => {
+  test(`${surface}: handoff button at 190k runs the skill`, async ($, on) => {
     mock.clock(on, { now: 1_000_000 })
-    const sent = engine(on, 150_000)
+    const sent = engine(on, 190_000)
     const ui = await $.ui.mount({ ...BAND, surface })
-    expect((await ui.find({ type: 'Text', text: /150k/ }))).toBeDefined()
+    expect((await ui.find({ type: 'Text', text: /190k/ }))).toBeDefined()
     await ui.press({ key: 'handoff' })
     expect(sent.commands).toEqual(['session-handoff:session-handoff'])
     expect(sent.args).toEqual(['write a handoff'])
@@ -46,7 +46,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
 
   test(`${surface}: clear button once the handoff reply is done`, async ($, on) => {
     mock.clock(on, { now: 1_000_000 })
-    const sent = engine(on, 160_000)
+    const sent = engine(on, 200_000)
     await $.turn.complete(reply())
     await (await $.ui.mount({ ...BAND, surface })).press({ key: 'handoff' })
     const writing = await $.ui.mount({ ...BAND, surface })
@@ -62,7 +62,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
 
   test(`${surface}: clear button goes when the person types on`, async ($, on) => {
     mock.clock(on, { now: 1_000_000 })
-    engine(on, 160_000)
+    engine(on, 200_000)
     await $.turn.complete(reply())
     await (await $.ui.mount({ ...BAND, surface })).press({ key: 'handoff' })
     await $.turn.complete(reply())
@@ -73,7 +73,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
 
   test(`${surface}: a handoff cut short by /clear does not bring up clear later`, async ($, on) => {
     mock.clock(on, { now: 1_000_000 })
-    engine(on, 160_000)
+    engine(on, 200_000)
     await $.turn.complete(reply())
     await (await $.ui.mount({ ...BAND, surface })).press({ key: 'handoff' })
     await $.classic.SessionStart({ source: 'clear' })
@@ -84,7 +84,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
 
   test(`${surface}: a subagent finishing does not bring up clear`, async ($, on) => {
     mock.clock(on, { now: 1_000_000 })
-    engine(on, 160_000)
+    engine(on, 200_000)
     await $.turn.complete(reply())
     await (await $.ui.mount({ ...BAND, surface })).press({ key: 'handoff' })
     await $.turn.complete(reply('agent-1'))
@@ -110,6 +110,19 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const ui = await $.ui.mount({ ...BAND, surface })
     expect(await ui.find({ type: 'Text', text: /context 90k │ 5h 34%/ })).toBeDefined()
     expect(await ui.find({ key: 'resume' })).toBeDefined()
+  })
+
+  test(`${surface}: resume button sits at the far right, like the handoff and clear buttons`, async ($, on) => {
+    mock.clock(on, { now: 1_000_000 })
+    engine(on, 0)
+    await $.classic.SessionStart({ source: 'startup' })
+    const ui = await $.ui.mount({ ...BAND, surface })
+    // The Box whose own children hold the button: the row it sits in.
+    const holds = (c: any) => c?.key === 'resume' || c?.props?.key === 'resume'
+    const row = (await ui.findAll({ type: 'Box' })).find(b => b.children.some(holds))
+    expect(row).toBeDefined()
+    expect(row?.props.width).toBe('100%')
+    expect(row?.props.justifyContent).toBe('space-between')
   })
 
   test(`${surface}: before the first reply the line shows without a cache state`, async ($, on) => {
@@ -177,7 +190,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await ui.find({ key: 'handoff' })).toBeUndefined()
   })
 
-  test(`${surface}: expired cache keeps the button over 150k only`, async ($, on) => {
+  test(`${surface}: expired cache keeps the button over 190k only`, async ($, on) => {
     const clock = mock.clock(on, { now: 1_000_000 })
     engine(on, 140_000)
     await $.turn.complete(reply())
@@ -187,9 +200,9 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await ui.find({ key: 'handoff' })).toBeUndefined()
   })
 
-  test(`${surface}: expired cache over 150k still offers the handoff`, async ($, on) => {
+  test(`${surface}: expired cache over 190k still offers the handoff`, async ($, on) => {
     const clock = mock.clock(on, { now: 1_000_000 })
-    engine(on, 160_000)
+    engine(on, 200_000)
     await $.turn.complete(reply())
     await clock.advance(61 * MIN)
     const ui = await $.ui.mount({ ...BAND, surface })
@@ -286,7 +299,7 @@ test('a new prompt puts the alarm off until the next reply', async ($, on) => {
 
 test('no alarm once the handoff is written', async ($, on) => {
   const clock = mock.clock(on, { now: 1_000_000 })
-  const sent = engine(on, 160_000)
+  const sent = engine(on, 200_000)
   await $.turn.complete(reply())
   await (await $.ui.mount({ ...BAND, surface: 'terminal' })).press({ key: 'handoff' })
   await $.turn.complete(reply())
@@ -299,7 +312,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
   for (const [ago, shown, color] of [[26, /cache warm 34m/, 'green'], [54, /cache expires in 6m/, 'red'], [120, /cache expired/, undefined]] as const) {
     test(`${surface}: reopened ${ago}m after the last reply shows the cache at once`, async ($, on) => {
       mock.clock(on, { now: 10_000_000 })
-      engine(on, 160_000)
+      engine(on, 200_000)
       await $.classic.SessionStart({ source: 'resume', seconds_since_last_response: ago * 60 })
       const found = await (await $.ui.mount({ ...BAND, surface })).find({ type: 'Text', text: shown })
       expect(found).toBeDefined()
@@ -410,7 +423,7 @@ const handedOff = (isSidechain = false) => JSON.stringify({
 
 test('no alarm after a handoff asked for in words, not the button', async ($, on) => {
   const clock = mock.clock(on, { now: 1_000_000 })
-  const sent = engine(on, 160_000)
+  const sent = engine(on, 200_000)
   transcript(on, () => [cached(0, 900), handedOff()])
   await $.classic.SessionStart({ source: 'resume', transcript_path: 'T.jsonl' })
   await $.turn.complete(reply())
@@ -421,7 +434,7 @@ test('no alarm after a handoff asked for in words, not the button', async ($, on
 
 test('no alarm, Discord included, when work goes on after a handoff', { options: { discordWebhook: 'https://discord.test/hook' } }, async ($, on) => {
   const clock = mock.clock(on, { now: 1_000_000 })
-  const sent = engine(on, 160_000)
+  const sent = engine(on, 200_000)
   const lines = [cached(0, 900)]
   transcript(on, () => lines)
   await $.classic.SessionStart({ source: 'resume', transcript_path: 'T.jsonl' })
@@ -439,7 +452,7 @@ test('no alarm, Discord included, when work goes on after a handoff', { options:
 
 test('a subagent quoting the marker is not a handoff', async ($, on) => {
   const clock = mock.clock(on, { now: 1_000_000 })
-  const sent = engine(on, 160_000)
+  const sent = engine(on, 200_000)
   transcript(on, () => [cached(0, 900), handedOff(true)])
   await $.classic.SessionStart({ source: 'resume', transcript_path: 'T.jsonl' })
   await $.turn.complete(reply())
@@ -453,7 +466,7 @@ const said = (text: string) => JSON.stringify({ type: 'assistant', isSidechain: 
 for (const surface of ['terminal', 'desktop'] as const) {
   test(`${surface}: a handoff asked for without the button brings up clear`, async ($, on) => {
     mock.clock(on, { now: 1_000_000 })
-    const sent = engine(on, 160_000)
+    const sent = engine(on, 200_000)
     transcript(on, () => [said('Stopping at a natural break.'), handedOff()])
     await $.classic.SessionStart({ source: 'resume', transcript_path: 'T.jsonl' })
     await $.prompt.submit({ text: '/session-handoff' })
@@ -466,7 +479,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
 
   test(`${surface}: a reply after a handoff does not bring clear back`, async ($, on) => {
     mock.clock(on, { now: 1_000_000 })
-    engine(on, 160_000)
+    engine(on, 200_000)
     transcript(on, () => [handedOff(), said('Done, the parser is fixed.')])
     await $.classic.SessionStart({ source: 'resume', transcript_path: 'T.jsonl' })
     await $.prompt.submit({ text: 'one more thing' })
@@ -478,7 +491,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
 
   test(`${surface}: reopened after a handoff shows clear, not the handoff button`, async ($, on) => {
     mock.clock(on, { now: 10_000_000 })
-    engine(on, 160_000)
+    engine(on, 200_000)
     transcript(on, () => [said('Stopping at a natural break.'), handedOff()])
     await $.classic.SessionStart({ source: 'resume', transcript_path: 'T.jsonl', seconds_since_last_response: 120 * 60 })
     const ui = await $.ui.mount({ ...BAND, surface })
@@ -488,7 +501,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
 
   test(`${surface}: reopened with work after the handoff offers the handoff again`, async ($, on) => {
     mock.clock(on, { now: 10_000_000 })
-    engine(on, 160_000)
+    engine(on, 200_000)
     transcript(on, () => [handedOff(), said('Done, the parser is fixed.')])
     await $.classic.SessionStart({ source: 'resume', transcript_path: 'T.jsonl', seconds_since_last_response: 120 * 60 })
     const ui = await $.ui.mount({ ...BAND, surface })
@@ -498,7 +511,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
 
   test(`${surface}: a subagent quoting the marker does not bring up clear`, async ($, on) => {
     mock.clock(on, { now: 1_000_000 })
-    engine(on, 160_000)
+    engine(on, 200_000)
     transcript(on, () => [said('Here is what I found.'), handedOff(true)])
     await $.classic.SessionStart({ source: 'resume', transcript_path: 'T.jsonl' })
     await $.prompt.submit({ text: 'look into it' })
@@ -509,7 +522,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
 
 test('after /clear the new session alarms again', async ($, on) => {
   const clock = mock.clock(on, { now: 1_000_000 })
-  const sent = engine(on, 160_000)
+  const sent = engine(on, 200_000)
   transcript(on, () => [cached(0, 900), handedOff()])
   await $.classic.SessionStart({ source: 'resume', transcript_path: 'T.jsonl' })
   await $.classic.SessionStart({ source: 'clear', transcript_path: 'New.jsonl' })

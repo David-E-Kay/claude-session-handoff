@@ -9,7 +9,7 @@ This plugin turns that into two phrases:
 1. Near the end of a session, say **"session handoff"**. Claude writes a short, structured summary of the session, and the plugin saves it to the project's memory. You'll see `Handoff saved to …`.
 2. In a fresh session, say **"resume from before"** (or type `/resume-work`). Claude reads the summary, opens the files it names, and tells you where you left off.
 
-It also reminds you when a session reaches 150k tokens, so you hand off before quality drops. And it keeps a local record of every session (the *chapter index*), so when you later ask "what did we decide about the database last week?", Claude can find the answer even if no summary mentioned it.
+It also reminds you when a session reaches 190k tokens, so you hand off before quality drops. And it keeps a local record of every session (the *chapter index*), so when you later ask "what did we decide about the database last week?", Claude can find the answer even if no summary mentioned it.
 
 ## Install
 
@@ -54,7 +54,7 @@ claude plugin install handoff-buttons@session-handoff
 What it adds, above the prompt:
 
 - **A status line**: minutes left on the prompt cache (Claude Code's short-term reuse of the conversation, which makes the next reply cheap while it lasts), context size, and your 5-hour and weekly plan use.
-- **A Session handoff button** from 150k tokens, which replaces the written reminder in chat. Once the handoff is written, a **Clear** button runs `/clear`. After a clear, a **Resume** button loads the handoff.
+- **A Session handoff button** from 190k tokens, which replaces the written reminder in chat. Once the handoff is written, a **Clear** button runs `/clear`. After a clear, a **Resume** button loads the handoff.
 - **A 10-minute alarm** when the cache is about to expire and the session is over 100k tokens: a pop-up, and a Windows notification card on Windows.
 
 **Phone alerts through Discord** (optional). With the screen off, Windows files the notification card silently, so the alarm can also post to a Discord channel. The post names the session and, when Remote Control is on for it, links to it (`https://claude.ai/code/session_...`), which the Claude phone app can open. Create a webhook in the channel's settings (Integrations → Webhooks), then paste its link when you run `/plugin configure handoff-buttons@session-handoff` in Claude Code. Or add it to `~/.claude/settings.json` yourself, under the plugin's full name:
@@ -77,7 +77,7 @@ Two phrases, one loop.
 
 **Ending a session** — say **"session handoff"** (or "wrap up session", "hand off"). Claude prints the handoff in chat and the `Stop` hook saves it to project memory; you'll see "Handoff saved to …". Then `/clear` or quit; nothing to copy.
 
-Run it whenever the next thing you'd do is `/clear`, `/compact`, or close the window — and whenever the context hook nudges you at 150k. Running it more than once per session is fine.
+Run it whenever the next thing you'd do is `/clear`, `/compact`, or close the window — and whenever the context hook nudges you at 190k. Running it more than once per session is fine.
 
 **Starting the next one** — say **"resume from before"** (or "resume", "pick up where we left off", "continue from last time", "catch me up", "where did we leave off", "load the last handoff"). The skill reads the newest stored handoff, opens the files it names, and tells you where to pick up. Or type **/resume-work**, which always loads the last handoff.
 
@@ -99,7 +99,7 @@ The plugin sends nothing anywhere. Everything it writes stays in your `~/.claude
 - **`skills/session-handoff/SKILL.md`** — writes handoffs, reads them back when you ask to resume, and looks up earlier work in the chapter index when the handoff doesn't have the answer.
 - **`skills/resume-work/SKILL.md`** — the `/resume-work` shortcut.
 - **`hooks/handoff-save.py`** — a `Stop` hook (it runs when Claude finishes a reply) that saves the handoff to project memory. Claude prints the handoff once in chat and the hook does the saving, so a handoff costs one reply instead of four or five. It also notes the git commit and folder you were on, and whether you had unsaved edits, so when you resume, Claude can see whether the code has changed since and rerun the handoff's checks before trusting them.
-- **`hooks/context-threshold-warn.py`** — a `UserPromptSubmit` hook that nudges you to hand off once the session passes 150k tokens.
+- **`hooks/context-threshold-warn.py`** — a `UserPromptSubmit` hook that nudges you to hand off once the session passes 190k tokens.
 - **`hooks/context-threshold-handoff-task.py`** — a `PreToolUse` hook that catches the same threshold between subagent tasks, where no prompt of yours would trigger the hook above.
 - **`hooks/chapters.py`** — a `Stop` hook that records each session into the chapter index, plus the lookup commands. See [The chapter index](#the-chapter-index).
 - **`bin/chapter-index`** — the short command Claude runs for lookups, so one allow rule covers them.

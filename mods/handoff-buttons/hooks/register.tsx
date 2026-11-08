@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { Hook, Register } from 'claude-code'
 
-const THRESHOLD_TOKENS = 150_000 // keep in step with session-handoff's context-threshold-warn.py
+const THRESHOLD_TOKENS = 190_000 // keep in step with session-handoff's context-threshold-warn.py
 const WARNING_PREFIX = '[CONTEXT WARNING]' // what context-threshold-warn.py prints
 const HOUR_MS = 60 * 60_000 // the subscription cache window, and the fallback when the transcript can't say
 const FIVE_MIN_MS = 5 * 60_000 // API keys, and subscriptions while over their usage limit
@@ -278,7 +278,7 @@ export const register: Register = (on, options) => {
       return (
         <Box flexDirection="column" width="100%">
           {line}
-          <Box>
+          <Box width="100%" justifyContent="space-between">
             <Text dimColor>Pick up from the last handoff? </Text>
             <Button key="resume" label="Resume" onPress={() => $.command.run({ command: 'session-handoff:resume-work' })} />
           </Box>

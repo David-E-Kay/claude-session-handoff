@@ -29,12 +29,12 @@ with tempfile.TemporaryDirectory() as tmp:
     hooks_dir.mkdir(parents=True)
 
     # Above threshold: still warns.
-    r = run(home, 150_000)
+    r = run(home, 190_000)
     assert r.returncode == 0 and r.stderr == "", r
-    assert "[CONTEXT WARNING] Context is at 150k tokens" in r.stdout, r
+    assert "[CONTEXT WARNING] Context is at 190k tokens" in r.stdout, r
 
     # Below threshold: silent, right up to the line.
-    for tokens in (10_000, 149_999):
+    for tokens in (10_000, 189_999):
         r = run(home, tokens)
         assert r.returncode == 0 and r.stdout == "" and r.stderr == "", (tokens, r)
 
@@ -43,7 +43,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
 with tempfile.TemporaryDirectory() as tmp:
     # A plugin-only user has no ~/.claude/hooks/: still runs cleanly.
-    r = run(Path(tmp), 150_000)
+    r = run(Path(tmp), 190_000)
     assert r.returncode == 0 and r.stderr == "" and "[CONTEXT WARNING]" in r.stdout, r
 
 print("ok")

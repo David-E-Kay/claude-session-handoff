@@ -2,9 +2,9 @@
 """UserPromptSubmit hook: warn when total context tokens used exceed THRESHOLD_TOKENS.
 
 Fires at a fixed token count regardless of model context window. Raised from
-120K because a fresh session now starts near 90K, which left ~30K of working
-room; 150K stays under idle compaction's 200K minimum, so this warning comes
-first. For smaller-window models, exceeding 150K means the user has chosen
+120K, then 150K, because a fresh desktop session now starts near 90K; 190K
+still stays under idle compaction's 200K minimum, so this warning comes
+first. For smaller-window models, exceeding 190K means the user has chosen
 heavy-context work knowing the risk.
 Always exits 0 — never blocks.
 """
@@ -13,7 +13,7 @@ import json
 import sys
 from pathlib import Path
 
-THRESHOLD_TOKENS = 150_000
+THRESHOLD_TOKENS = 190_000
 
 USAGE_KEYS = (
     "input_tokens",
