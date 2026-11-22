@@ -78,7 +78,7 @@ Climb one rung at a time, and stop as soon as the fact is found:
 | Rung | Command | What it gives |
 |---|---|---|
 | 1 | Newest handoff + topic files (above) | Decisions, running state, next step |
-| 2 | `chapter-index list` | One line per chapter in this project, grouped by session, newest session first. `--before ID` pages to older ones; add `--all-projects` only if the user says the work happened in another repo |
+| 2 | `chapter-index list` | One line per chapter in this project, grouped by session, newest session first; each session is headed by its handoff or app title when it has one. `--before ID` pages to older ones; add `--all-projects` only if the user says the work happened in another repo |
 | 3 | `chapter-index show ID` | That chapter's prompt, replies, numbered actions, and question-box answers |
 | 4 | `chapter-index output ID N` | The raw result of action N — only when the exact output is the fact (an error message, a count) |
 

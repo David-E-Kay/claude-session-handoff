@@ -25,6 +25,10 @@ FILE_TOOLS = {"Read": False, "Edit": True, "Write": True, "NotebookEdit": True} 
 DECISION_CAP = 500
 # The fixed opening line context-threshold-warn.py asks for; keep the two in sync.
 WARN_LINE = re.compile(r"\A\W*Context check:[^\n]*\n*")
+# Copied from handoff-save.py; keep the two in sync.
+HANDOFF_MARKER = re.compile(r"\A\s*<!--\s*handoff-memory-dir:\s*(.+?)\s*-->\s*\n")
+HANDOFF_TITLE = re.compile(r"^# Session Handoff\s*[—-]\s*(.+)$", re.M)
+HEADLINE_CAP, PROMPT_CAP = 150, 80
 
 
 def blocks(entry):
@@ -166,6 +170,7 @@ CREATE TABLE IF NOT EXISTS chapters(id INTEGER PRIMARY KEY AUTOINCREMENT, sessio
 CREATE INDEX IF NOT EXISTS chapters_project ON chapters(project, id);
 CREATE TABLE IF NOT EXISTS unknown_shapes(shape TEXT PRIMARY KEY, count INTEGER NOT NULL, first_seen TEXT,
     last_seen TEXT, session_id TEXT, sample TEXT, reviewed INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS session_labels(session_id TEXT PRIMARY KEY, app_title TEXT, handoff_title TEXT);
 """
 JSON_COLS = ("replies", "actions", "decisions", "files")
 
@@ -248,6 +253,31 @@ def save_chapter(con, ch, session_id, project):
     return ch["id"], con.execute("SELECT revision FROM chapters WHERE id=?", (ch["id"],)).fetchone()[0]
 
 
+def label_of(entry):
+    """("app_title", t) for the desktop app's session title, ("handoff_title", t) for a handoff reply, else None."""
+    if entry.get("type") == "custom-title":
+        t = entry.get("customTitle")
+        return ("app_title", t.strip()) if isinstance(t, str) and t.strip() else None
+    if entry.get("type") != "assistant" or entry.get("isSidechain"):
+        return None
+    found = None
+    for b in blocks(entry):
+        t = b.get("text", "") if b.get("type") == "text" else ""
+        m = HANDOFF_MARKER.match(t)
+        h = HANDOFF_TITLE.search(t, m.end()) if m else None
+        if h:
+            found = ("handoff_title", h.group(1).strip())
+    return found
+
+
+def save_labels(con, session_id, labels):
+    """Upsert a session's titles; a title missing from `labels` keeps its stored value."""
+    con.execute("INSERT INTO session_labels(session_id, app_title, handoff_title) VALUES (?,?,?) "
+                "ON CONFLICT(session_id) DO UPDATE SET app_title=COALESCE(excluded.app_title, app_title), "
+                "handoff_title=COALESCE(excluded.handoff_title, handoff_title)",
+                (session_id, labels.get("app_title"), labels.get("handoff_title")))
+
+
 def note_unknown(con, shape, sample, session_id, seen, bump=True):
     """bump=False (rebuild) only adds shapes not seen before, so re-reading a transcript never doubles counts."""
     con.execute("INSERT INTO unknown_shapes(shape, count, first_seen, last_seen, session_id, sample) VALUES (?,1,?,?,?,?) "
@@ -280,9 +310,12 @@ def record(payload, reset=False):
         cwd = payload.get("cwd") or next((e["cwd"] for e in entries if e.get("cwd")), "")
         project = row[0] if row else project_key(cwd)
         chs = [load_chapter(con, row[2])] if row and row[2] else []
-        dirty = set()
+        dirty, labels = set(), {}
         for e in entries:
             try:
+                lab = label_of(e)
+                if lab:  # latest of each wins
+                    labels[lab[0]] = lab[1]
                 kind, shape, sample = classify(e)
                 if kind == "unknown":  # same transaction as the chapters: logged exactly once
                     note_unknown(con, shape, sample, sid, e.get("timestamp") or now(), bump=not reset)
@@ -293,6 +326,8 @@ def record(payload, reset=False):
                              sid, e.get("timestamp") or now(), bump=not reset)
                 continue
         written = [save_chapter(con, chs[i], sid, project) for i in sorted(dirty)]
+        if labels:
+            save_labels(con, sid, labels)
         open_id = chs[-1]["id"] if chs else None
         con.execute("INSERT INTO sessions(session_id, project, transcript_path, offset, open_chapter_id, updated_at) "
                     "VALUES (?,?,?,?,?,?) ON CONFLICT(session_id) DO UPDATE SET transcript_path=excluded.transcript_path, "
@@ -351,12 +386,18 @@ def cmd_list(all_projects, limit, before):
     if con is None:
         return NOTHING
     try:
-        q, args = "SELECT id, session_id, project, branch, started_at, plain_line, ai_line FROM chapters WHERE 1=1", []
+        q, args = "SELECT id, session_id, project, branch, started_at, plain_line, ai_line, prompt FROM chapters WHERE 1=1", []
         if not all_projects:
             q, args = q + " AND project=?", [project_key(os.getcwd())]
         if before:
             q, args = q + " AND id<?", args + [before]
         rows = con.execute(q + " ORDER BY id DESC LIMIT ?", args + [limit]).fetchall()
+        heads = {}
+        if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_labels'").fetchone():
+            sids = list({r[1] for r in rows})
+            heads = {s: h or a for s, a, h in con.execute(  # handoff title beats the app title
+                "SELECT session_id, app_title, handoff_title FROM session_labels WHERE session_id IN (%s)"
+                % ",".join("?" * len(sids)), sids) if h or a}
     finally:
         con.close()
     if not rows:
@@ -368,8 +409,9 @@ def cmd_list(all_projects, limit, before):
     for chs in sessions.values():
         first = chs[-1]
         where = f", {Path(first[2]).name}" if all_projects else ""
-        out.append(f"Session {first[4][:10]} ({first[3]}{where})")
-        out += [f" #{r[0]}  {r[6] or r[5]}" for r in reversed(chs)]
+        head = f" · {one_line(heads[first[1]], HEADLINE_CAP)}" if first[1] in heads else ""
+        out.append(f"Session {first[4][:10]}{head} ({first[3]}{where})")
+        out += [f" #{r[0]}  " + (f'"{one_line(r[7], PROMPT_CAP)}" — {r[6]}' if r[6] else r[5]) for r in reversed(chs)]
     return "\n".join(out)
 
 
@@ -523,6 +565,47 @@ def cmd_rebuild(session_id, all_sessions):
     return "\n".join(out + failed)
 
 
+def cmd_backfill_labels():
+    """Fill session titles for sessions recorded before titles were kept. Never touches chapters, so ids stay."""
+    con = open_ro()
+    if con is None:
+        return NOTHING
+    try:
+        rows = con.execute("SELECT session_id, transcript_path FROM sessions").fetchall()
+    finally:
+        con.close()
+    done, gone, failed = 0, [], []
+    for sid, tpath in rows:
+        if not tpath or not Path(tpath).is_file():
+            gone.append(sid)
+            continue
+        try:
+            labels = {}
+            with open(tpath, encoding="utf-8", errors="replace") as f:
+                for line in f:  # transcripts run to tens of MB: parse only lines that can hold a title
+                    if '"custom-title"' not in line and "handoff-memory-dir" not in line:
+                        continue
+                    try:
+                        lab = label_of(json.loads(line))
+                    except (json.JSONDecodeError, AttributeError):
+                        continue
+                    if lab:
+                        labels[lab[0]] = lab[1]
+            if labels:
+                con = connect()
+                try:
+                    save_labels(con, sid, labels)
+                finally:
+                    con.close()
+                done += 1
+        except Exception as e:  # one bad file must not stop the rest
+            failed.append(f"Failed {sid}: {e!r}")
+    out = [f"Labelled {done} of {len(rows)} sessions."]
+    if gone:
+        out.append(f"Skipped (transcript gone): {', '.join(gone)}")
+    return "\n".join(out + failed)
+
+
 SUMMARY_MODEL = os.environ.get("CHAPTER_SUMMARY_MODEL", "")
 OLLAMA_URL = os.environ.get("CHAPTER_OLLAMA_URL", "http://127.0.0.1:11434")
 # Wording from the dashboard's card summaries (a separate local dashboard), same model.
@@ -659,6 +742,7 @@ def main(argv):
         g = p.add_mutually_exclusive_group(required=True)
         g.add_argument("session_id", nargs="?")
         g.add_argument("--all", action="store_true")
+        sub.add_parser("backfill-labels")
         p = sub.add_parser("summarise")
         g = p.add_mutually_exclusive_group(required=True)
         g.add_argument("id", type=int, nargs="?")
@@ -668,6 +752,9 @@ def main(argv):
         try:
             if a.cmd in ("import", "rebuild"):  # write commands: no warning line
                 print(cmd_import(a.root) if a.cmd == "import" else cmd_rebuild(a.session_id, a.all))
+                return
+            if a.cmd == "backfill-labels":  # write command: no warning line
+                print(cmd_backfill_labels())
                 return
             if a.cmd == "summarise":  # detached from record, or --missing by hand: no warning line
                 if a.missing:

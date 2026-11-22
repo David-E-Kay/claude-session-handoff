@@ -517,4 +517,87 @@ assert L("Short one. Second one.") == "Short one. Second one.", "under the cap: 
 assert L("z" * 250) == "z" * 199 + "…", "one long sentence: cut at 200"
 assert L("  \n ") == ""
 
+# --- Clearer list labels: recording titles ---
+L2 = chapters.label_of
+HO = "<!-- handoff-memory-dir: C:/m -->\n# Session Handoff — Fixed the alarm link\n\n## Where it started\n..."
+assert L2({"type": "custom-title", "customTitle": "Baxus links", "sessionId": "x"}) == ("app_title", "Baxus links")
+assert L2({"type": "custom-title", "customTitle": "  "}) is None
+assert L2({"type": "custom-title", "customTitle": None}) is None
+assert L2(asst(text(HO))) == ("handoff_title", "Fixed the alarm link")
+assert L2(asst(text("Here is how it works: <!-- handoff-memory-dir: x -->\n# Session Handoff — no"))) is None, "marker mid-text"
+assert L2(asst(text("<!-- handoff-memory-dir: C:/m -->\nno heading here"))) is None
+assert L2({**asst(text(HO)), "isSidechain": True}) is None
+assert L2(user("fix it")) is None
+
+with tempfile.TemporaryDirectory() as tmp:
+    tmp = Path(tmp)
+    env = {**os.environ, "CHAPTER_INDEX_DB": str(tmp / "idx.db")}
+    tr = tmp / "t1.jsonl"
+    pay = {"session_id": "t1", "transcript_path": str(tr), "cwd": CWD}
+    write_lines(tr, [{"type": "custom-title", "customTitle": "First name"}, user("ask"), asst(text("Done."))])
+    run("record", payload=pay, env=env)
+    db = sqlite3.connect(tmp / "idx.db")
+    lab = lambda: db.execute("SELECT app_title, handoff_title FROM session_labels WHERE session_id='t1'").fetchone()  # noqa: E731
+    assert lab() == ("First name", None), lab()
+    write_lines(tr, [{"type": "custom-title", "customTitle": "Renamed"}, {"type": "custom-title", "customTitle": ""}], "a")
+    run("record", payload=pay, env=env)
+    assert lab() == ("Renamed", None), "latest wins; a blank title erases nothing"
+    write_lines(tr, [user("/session-handoff"), asst(text(HO))], "a")
+    run("record", payload=pay, env=env)
+    assert lab() == ("Renamed", "Fixed the alarm link"), lab()
+    ids = [r[0] for r in db.execute("SELECT id FROM chapters ORDER BY id")]
+    assert ids == [1, 2], "titles never add or renumber chapters"
+    db.close()
+
+# --- Clearer list labels: list output ---
+with tempfile.TemporaryDirectory() as tmp:
+    tmp = Path(tmp)
+    env = {**os.environ, "CHAPTER_INDEX_DB": str(tmp / "idx.db")}
+    proj = tmp / "proj"
+    proj.mkdir()
+    for sid, extra in (("a", [{"type": "custom-title", "customTitle": "App name\nwith newline " + "w" * 300}]),
+                       ("b", [{"type": "custom-title", "customTitle": "App name B"},
+                              asst(text("<!-- handoff-memory-dir: C:/m -->\n# Session Handoff — Handoff B\n"))]),
+                       ("c", [])):
+        tr = tmp / f"{sid}.jsonl"
+        write_lines(tr, [{**user(f"ask {sid} " + "p" * 100), "cwd": str(proj)}, asst(text("Done.")), *extra])
+        run("record", payload={"session_id": sid, "transcript_path": str(tr), "cwd": str(proj)}, env=env)
+    db = sqlite3.connect(tmp / "idx.db")
+    with db:
+        db.execute("UPDATE chapters SET ai_line='Did the thing' WHERE session_id='b'")
+    out = run("list", env=env, cwd=str(proj)).stdout
+    head_a = next(l for l in out.splitlines() if "App name with newline" in l)  # noqa: E741
+    assert head_a.startswith("Session 2026-09-26 · App name with newline w") and head_a.endswith("… (feat)"), head_a
+    assert len(head_a) <= len("Session 2026-09-26 ·  (feat)") + 150, len(head_a)
+    assert "Session 2026-09-26 · Handoff B (feat)" in out and "App name B" not in out, "handoff beats app title"
+    assert "Session 2026-09-26 (feat)" in out, "no title: today's header"
+    assert f'"ask b {"p" * 73}…" — Did the thing' in out, "prompt (80) beside ai_line"
+    assert f'"ask c {"p" * 93}…" — Done' in out, "no ai_line: plain_line unchanged"
+    with db:
+        db.execute("DROP TABLE session_labels")  # an index written before this change
+    db.close()
+    r = run("list", env=env, cwd=str(proj))
+    assert "Lookup failed" not in r.stdout and r.stdout.count("Session 2026-09-26 (feat)") == 3, r.stdout
+
+# --- Clearer list labels: backfill ---
+with tempfile.TemporaryDirectory() as tmp:
+    tmp = Path(tmp)
+    env = {**os.environ, "CHAPTER_INDEX_DB": str(tmp / "idx.db")}
+    assert run("backfill-labels", env=env).stdout.strip() == "No chapters recorded yet."
+    for sid in ("k1", "k2", "k3"):
+        write_lines(tmp / f"{sid}.jsonl", [user(f"ask {sid}"), asst(text("Done."))])
+        run("record", payload={"session_id": sid, "transcript_path": str(tmp / f"{sid}.jsonl"), "cwd": CWD}, env=env)
+    db = sqlite3.connect(tmp / "idx.db")
+    with db:  # as if recorded before this change: no titles stored
+        db.execute("DELETE FROM session_labels")
+    before = db.execute("SELECT id, session_id, revision FROM chapters ORDER BY id").fetchall()
+    write_lines(tmp / "k1.jsonl", [{"type": "custom-title", "customTitle": "Old one"}], "a")
+    (tmp / "k3.jsonl").unlink()
+    r = run("backfill-labels", env=env)
+    assert r.returncode == 0, r
+    assert r.stdout.strip() == "Labelled 1 of 3 sessions.\nSkipped (transcript gone): k3", r.stdout
+    assert db.execute("SELECT app_title FROM session_labels WHERE session_id='k1'").fetchone() == ("Old one",)
+    assert db.execute("SELECT id, session_id, revision FROM chapters ORDER BY id").fetchall() == before, "chapters untouched"
+    db.close()
+
 print("ok")
