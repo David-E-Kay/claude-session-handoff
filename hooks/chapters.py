@@ -262,8 +262,8 @@ def label_of(entry):
         return None
     found = None
     for b in blocks(entry):
-        t = b.get("text", "") if b.get("type") == "text" else ""
-        m = HANDOFF_MARKER.match(t)
+        t = b.get("text") if isinstance(b, dict) and b.get("type") == "text" else None
+        m = HANDOFF_MARKER.match(t) if isinstance(t, str) else None  # a damaged block is feed's to report
         h = HANDOFF_TITLE.search(t, m.end()) if m else None
         if h:
             found = ("handoff_title", h.group(1).strip())
