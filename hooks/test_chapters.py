@@ -9,7 +9,8 @@ from pathlib import Path
 
 # A real model in the user's environment would let `record` spawn live summaries mid-test;
 # the stub-server section below sets both back on purpose. Must run before `import chapters`.
-for _var in ("CHAPTER_SUMMARY_MODEL", "CHAPTER_OLLAMA_URL"):
+# The desktop app's own session records would likewise leak real titles in.
+for _var in ("CHAPTER_SUMMARY_MODEL", "CHAPTER_OLLAMA_URL", "LOCALAPPDATA", "CLAUDE_CODE_HOST_SESSION_ID"):
     os.environ.pop(_var, None)
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -597,6 +598,83 @@ with tempfile.TemporaryDirectory() as tmp:
     assert r.returncode == 0, r
     assert r.stdout.strip() == "Labelled 1 of 3 sessions.\nSkipped (transcript gone): k3", r.stdout
     assert db.execute("SELECT app_title FROM session_labels WHERE session_id='k1'").fetchone() == ("Old one",)
+    assert db.execute("SELECT id, session_id, revision FROM chapters ORDER BY id").fetchall() == before, "chapters untouched"
+    db.close()
+
+# --- Desktop app's own session records: the third title source ---
+with tempfile.TemporaryDirectory() as tmp:
+    tmp = Path(tmp)
+    env = {**os.environ, "CHAPTER_INDEX_DB": str(tmp / "idx.db"), "LOCALAPPDATA": str(tmp / "ad"),
+           "CLAUDE_CODE_HOST_SESSION_ID": "local_h1"}
+    recs = tmp / "ad" / "Claude-Data" / "claude_x" / "claude-code-sessions" / "acct" / "org"
+    recs.mkdir(parents=True)
+
+    def desk(host, body):
+        (recs / f"{host}.json").write_text(body if isinstance(body, str) else json.dumps(body, ensure_ascii=False), encoding="utf-8")
+
+    def rec(sid, *lines, mode="w", env=env):
+        write_lines(tmp / f"{sid}.jsonl", list(lines), mode)
+        r = run("record", payload={"session_id": sid, "transcript_path": str(tmp / f"{sid}.jsonl"), "cwd": str(tmp)}, env=env)
+        assert r.returncode == 0 and not (tmp / "chapter-index.log").exists(), r
+
+    def head(sid):  # that session's line in `list`
+        out = run("list", env=env, cwd=str(tmp)).stdout.splitlines()
+        return next(out[i - 1] for i, ln in enumerate(out) if f'"ask {sid}"' in ln and out[i - 1].startswith("Session"))
+
+    def stored(sid):
+        db = sqlite3.connect(tmp / "idx.db")
+        try:
+            return db.execute("SELECT desk_title FROM session_labels WHERE session_id=?", (sid,)).fetchone()[0]
+        finally:
+            db.close()
+
+    ask = lambda sid: ({**user(f"ask {sid}"), "cwd": str(tmp)}, asst(text("Done.")))  # noqa: E731
+    desk("local_h1", {"cliSessionId": "d1", "title": " Sidebar näme "})
+    rec("d1", *ask("d1"))
+    assert head("d1") == "Session 2026-09-26 · Sidebar näme (feat)", head("d1")
+    assert stored("d1") == "Sidebar näme", "stored without the spaces around it"
+    desk("local_h1", {"cliSessionId": "d1", "title": "New name"})
+    rec("d1", asst(text("More.")), mode="a")
+    assert "New name" in head("d1"), "a later sidebar name replaces the earlier one"
+    desk("local_h1", {"cliSessionId": "d1"})
+    rec("d1", asst(text("More.")), mode="a")
+    assert "New name" in head("d1"), "a record without a name erases nothing"
+    rec("d1", {"type": "custom-title", "customTitle": "Transcript name"}, mode="a")
+    assert stored("d1") == "New name", "nor does one saved beside a transcript title"
+    assert "Transcript name" in head("d1"), "transcript title beats the desktop record"
+    rec("d1", asst(text(HO)), mode="a")
+    assert "Fixed the alarm link" in head("d1"), "handoff title beats both"
+
+    desk("local_h1", {"cliSessionId": "d1", "title": "New name"})
+    rec("d2", *ask("d2"))
+    assert head("d2") == "Session 2026-09-26 (feat)", "the record names another session: " + head("d2")
+    for bad in ("{half-writ", "[]", '{"cliSessionId": "d3", "title": 5}', '{"cliSessionId": "d3", "title": "  "}',
+                '{"cliSessionId": ["d3"], "title": "x"}', '{"cliSessionId": null, "title": "x"}'):
+        desk("local_h1", bad)
+        rec("d3", *ask("d3"))
+        assert head("d3") == "Session 2026-09-26 (feat)", bad
+    for gone in ("LOCALAPPDATA", "CLAUDE_CODE_HOST_SESSION_ID"):
+        desk("local_h1", {"cliSessionId": "d4", "title": "Unreachable"})
+        rec("d4", *ask("d4"), env={k: v for k, v in env.items() if k != gone})
+        assert head("d4") == "Session 2026-09-26 (feat)", gone
+
+    # backfill reads every record, whatever its file name, and needs neither the host id nor the transcript
+    db = sqlite3.connect(tmp / "idx.db")
+    with db:
+        db.execute("DELETE FROM session_labels")
+    before = db.execute("SELECT id, session_id, revision FROM chapters ORDER BY id").fetchall()
+    db.close()
+    desk("local_h1", {"cliSessionId": "d2", "title": "Second"})
+    desk("local_h2", {"cliSessionId": "d3", "title": "Third"})
+    desk("local_h3", "{half-writ")
+    desk("local_h4", {"cliSessionId": "d4", "title": " "})
+    (tmp / "d2.jsonl").unlink()
+    (tmp / "d4.jsonl").unlink()
+    r = run("backfill-labels", env={k: v for k, v in env.items() if k != "CLAUDE_CODE_HOST_SESSION_ID"})
+    assert r.stdout.strip() == "Labelled 3 of 4 sessions.\nSkipped (transcript gone): d4", r.stdout
+    assert "Second" in head("d2") and "Third" in head("d3") and "Fixed the alarm link" in head("d1")
+    assert head("d4") == "Session 2026-09-26 (feat)"
+    db = sqlite3.connect(tmp / "idx.db")
     assert db.execute("SELECT id, session_id, revision FROM chapters ORDER BY id").fetchall() == before, "chapters untouched"
     db.close()
 

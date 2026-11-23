@@ -170,7 +170,8 @@ CREATE TABLE IF NOT EXISTS chapters(id INTEGER PRIMARY KEY AUTOINCREMENT, sessio
 CREATE INDEX IF NOT EXISTS chapters_project ON chapters(project, id);
 CREATE TABLE IF NOT EXISTS unknown_shapes(shape TEXT PRIMARY KEY, count INTEGER NOT NULL, first_seen TEXT,
     last_seen TEXT, session_id TEXT, sample TEXT, reviewed INTEGER NOT NULL DEFAULT 0);
-CREATE TABLE IF NOT EXISTS session_labels(session_id TEXT PRIMARY KEY, app_title TEXT, handoff_title TEXT);
+CREATE TABLE IF NOT EXISTS session_labels(session_id TEXT PRIMARY KEY, app_title TEXT, handoff_title TEXT,
+    desk_title TEXT);
 """
 JSON_COLS = ("replies", "actions", "decisions", "files")
 
@@ -270,12 +271,29 @@ def label_of(entry):
     return found
 
 
+# ponytail: Windows path, and the app's own bookkeeping; elsewhere, or if an update moves it, sessions just lose this title
+def desk_titles(host="*"):
+    """{session id: sidebar name} from the desktop app's session records; `host` narrows it to one record."""
+    titles = {}
+    root = os.environ.get("LOCALAPPDATA")
+    for p in Path(root, "Claude-Data").glob(f"claude_*/claude-code-sessions/*/*/{host}.json") if root else ():
+        try:
+            r = json.loads(p.read_text(encoding="utf-8"))
+            sid, t = r.get("cliSessionId"), r.get("title")
+        except (OSError, ValueError, AttributeError):  # unreadable, half-written or not a record
+            continue
+        if isinstance(sid, str) and isinstance(t, str) and t.strip():
+            titles[sid] = t.strip()
+    return titles
+
+
 def save_labels(con, session_id, labels):
     """Upsert a session's titles; a title missing from `labels` keeps its stored value."""
-    con.execute("INSERT INTO session_labels(session_id, app_title, handoff_title) VALUES (?,?,?) "
+    con.execute("INSERT INTO session_labels(session_id, app_title, handoff_title, desk_title) VALUES (?,?,?,?) "
                 "ON CONFLICT(session_id) DO UPDATE SET app_title=COALESCE(excluded.app_title, app_title), "
-                "handoff_title=COALESCE(excluded.handoff_title, handoff_title)",
-                (session_id, labels.get("app_title"), labels.get("handoff_title")))
+                "handoff_title=COALESCE(excluded.handoff_title, handoff_title), "
+                "desk_title=COALESCE(excluded.desk_title, desk_title)",
+                (session_id, labels.get("app_title"), labels.get("handoff_title"), labels.get("desk_title")))
 
 
 def note_unknown(con, shape, sample, session_id, seen, bump=True):
@@ -291,6 +309,8 @@ def record(payload, reset=False):
     sid, tpath = payload.get("session_id"), payload.get("transcript_path")
     if not sid or not tpath or not Path(tpath).is_file():
         return []
+    host = os.environ.get("CLAUDE_CODE_HOST_SESSION_ID")
+    desk = desk_titles(host).get(sid) if host else None
     con = connect()
     try:
         con.execute("BEGIN IMMEDIATE")  # take the write lock before reading the offset: no double-processing
@@ -310,7 +330,7 @@ def record(payload, reset=False):
         cwd = payload.get("cwd") or next((e["cwd"] for e in entries if e.get("cwd")), "")
         project = row[0] if row else project_key(cwd)
         chs = [load_chapter(con, row[2])] if row and row[2] else []
-        dirty, labels = set(), {}
+        dirty, labels = set(), {"desk_title": desk} if desk else {}
         for e in entries:
             try:
                 lab = label_of(e)
@@ -395,9 +415,9 @@ def cmd_list(all_projects, limit, before):
         heads = {}
         if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_labels'").fetchone():
             sids = list({r[1] for r in rows})
-            heads = {s: h or a for s, a, h in con.execute(  # handoff title beats the app title
-                "SELECT session_id, app_title, handoff_title FROM session_labels WHERE session_id IN (%s)"
-                % ",".join("?" * len(sids)), sids) if h or a}
+            heads = {s: h or a or d for s, a, h, d in con.execute(  # handoff, then transcript, then desktop record
+                "SELECT session_id, app_title, handoff_title, desk_title FROM session_labels WHERE session_id IN (%s)"
+                % ",".join("?" * len(sids)), sids) if h or a or d}
     finally:
         con.close()
     if not rows:
@@ -574,14 +594,15 @@ def cmd_backfill_labels():
         rows = con.execute("SELECT session_id, transcript_path FROM sessions").fetchall()
     finally:
         con.close()
-    done, gone, failed = 0, [], []
+    done, gone, failed, desk = 0, [], [], desk_titles()
     for sid, tpath in rows:
-        if not tpath or not Path(tpath).is_file():
+        here = tpath and Path(tpath).is_file()
+        if not here and sid not in desk:
             gone.append(sid)
             continue
         try:
-            labels = {}
-            with open(tpath, encoding="utf-8", errors="replace") as f:
+            labels = {"desk_title": desk[sid]} if sid in desk else {}
+            with open(tpath if here else os.devnull, encoding="utf-8", errors="replace") as f:
                 for line in f:  # transcripts run to tens of MB: parse only lines that can hold a title
                     if '"custom-title"' not in line and "handoff-memory-dir" not in line:
                         continue
