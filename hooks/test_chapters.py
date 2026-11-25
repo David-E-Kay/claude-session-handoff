@@ -529,6 +529,7 @@ assert L2(asst(text("Here is how it works: <!-- handoff-memory-dir: x -->\n# Ses
 assert L2(asst(text("<!-- handoff-memory-dir: C:/m -->\nno heading here"))) is None
 assert L2({**asst(text(HO)), "isSidechain": True}) is None
 assert L2(user("fix it")) is None
+assert L2(asst("oops", {"type": "text", "text": None}, text(HO))) == ("handoff_title", "Fixed the alarm link"), "damaged blocks skipped"
 
 with tempfile.TemporaryDirectory() as tmp:
     tmp = Path(tmp)
@@ -548,6 +549,13 @@ with tempfile.TemporaryDirectory() as tmp:
     assert lab() == ("Renamed", "Fixed the alarm link"), lab()
     ids = [r[0] for r in db.execute("SELECT id FROM chapters ORDER BY id")]
     assert ids == [1, 2], "titles never add or renumber chapters"
+    # Looking for a title never costs a reply its good text when another block is damaged.
+    for sid, bad in (("t2", "oops"), ("t3", {"type": "text", "text": None})):
+        tr = tmp / f"{sid}.jsonl"
+        write_lines(tr, [user("ask"), asst(text("good text"), bad)])
+        run("record", payload={**pay, "session_id": sid, "transcript_path": str(tr)}, env=env)
+        got = db.execute("SELECT replies FROM chapters WHERE session_id=?", (sid,)).fetchone()
+        assert got and "good text" in got[0], (sid, got)
     db.close()
 
 # --- Clearer list labels: list output ---
@@ -593,11 +601,15 @@ with tempfile.TemporaryDirectory() as tmp:
         db.execute("DELETE FROM session_labels")
     before = db.execute("SELECT id, session_id, revision FROM chapters ORDER BY id").fetchall()
     write_lines(tmp / "k1.jsonl", [{"type": "custom-title", "customTitle": "Old one"}], "a")
+    # A damaged block on a line that mentions the marker costs neither the session nor its other title.
+    write_lines(tmp / "k2.jsonl", [{"type": "custom-title", "customTitle": "Kept"},
+                                   asst(text("handoff-memory-dir"), {"type": "text", "text": None})], "a")
     (tmp / "k3.jsonl").unlink()
     r = run("backfill-labels", env=env)
     assert r.returncode == 0, r
-    assert r.stdout.strip() == "Labelled 1 of 3 sessions.\nSkipped (transcript gone): k3", r.stdout
+    assert r.stdout.strip() == "Labelled 2 of 3 sessions.\nSkipped (transcript gone): k3", r.stdout
     assert db.execute("SELECT app_title FROM session_labels WHERE session_id='k1'").fetchone() == ("Old one",)
+    assert db.execute("SELECT app_title FROM session_labels WHERE session_id='k2'").fetchone() == ("Kept",)
     assert db.execute("SELECT id, session_id, revision FROM chapters ORDER BY id").fetchall() == before, "chapters untouched"
     db.close()
 
