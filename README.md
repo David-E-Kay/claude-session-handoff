@@ -55,7 +55,7 @@ What it adds, above the prompt:
 
 - **A status line**: minutes left on the prompt cache (Claude Code's short-term reuse of the conversation, which makes the next reply cheap while it lasts), context size, and your 5-hour and weekly plan use.
 - **A Session handoff button** from 190k tokens, which replaces the written reminder in chat. Once the handoff is written, a **Clear** button runs `/clear`. After a clear, a **Resume** button loads the handoff.
-- **A 10-minute alarm** when the cache is about to expire and the session is over 100k tokens: a pop-up, and a Windows notification card on Windows.
+- **A 10-minute alarm** when the cache is about to expire and the session is over 100k tokens: a pop-up, and a Windows notification card on Windows. It stays quiet once the session already has a handoff.
 
 **Phone alerts through Discord** (optional). With the screen off, Windows files the notification card silently, so the alarm can also post to a Discord channel. The post names the session and, when Remote Control is on for it, links to it (`https://claude.ai/code/session_...`), which the Claude phone app can open. Create a webhook in the channel's settings (Integrations → Webhooks), then paste its link when you run `/plugin configure handoff-buttons@session-handoff` in Claude Code. Or add it to `~/.claude/settings.json` yourself, under the plugin's full name:
 
@@ -107,7 +107,7 @@ The plugin sends nothing anywhere. Everything it writes stays in your `~/.claude
 
 ## Notes
 
-- The 150,000-token reminder is a fixed cutoff. It doesn't adjust to your model's context window, and there is no setting to change it yet. Editing the number in the installed scripts won't last: a plugin update replaces them.
+- The 190,000-token reminder is a fixed cutoff. It doesn't adjust to your model's context window, and there is no setting to change it yet. Editing the number in the installed scripts won't last: a plugin update replaces them.
 - Running the skill twice in a session is safe: it writes a new dated handoff file and repoints the single index line at it.
 
 ## How handoffs persist across sessions
