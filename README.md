@@ -1,5 +1,7 @@
 # claude-session-handoff
 
+![claude-session-handoff: structured handoffs, searchable history, cache alarm](assets/social-preview.png)
+
 A Claude Code plugin that lets you end a session and pick it up later without losing the thread.
 
 Long Claude Code sessions run out of room. Once the context fills up, answers get worse, and `/clear` or `/compact` throws away what Claude knew: what you decided, which files matter, what was still running, what to do next. Starting over means explaining it all again.

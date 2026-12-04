@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1280px; height: 640px; overflow: hidden; }
+  body {
+    font-family: "Segoe UI", system-ui, sans-serif;
+    background: radial-gradient(circle at 85% 15%, #1f3a4d 0%, transparent 45%),
+                radial-gradient(circle at 10% 95%, #3a2a1a 0%, transparent 40%),
+                #0e141b;
+    color: #e8edf2;
+    padding: 64px 72px;
+    display: flex; flex-direction: column;
+  }
+  .kicker { font: 600 20px/1 "Cascadia Code", Consolas, monospace; color: #f2b462; letter-spacing: .04em; }
+  h1 { font-size: 68px; font-weight: 700; letter-spacing: -.02em; margin-top: 18px; }
+  .tag { font-size: 28px; color: #a9b7c4; margin-top: 14px; max-width: 980px; line-height: 1.35; }
+  .cards { display: flex; gap: 24px; margin-top: 46px; }
+  .card {
+    flex: 1; background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.10);
+    border-radius: 16px; padding: 24px 26px;
+  }
+  .card .n { font: 600 16px/1 "Cascadia Code", Consolas, monospace; color: #6fc3d9; }
+  .card h2 { font-size: 26px; font-weight: 650; margin-top: 12px; }
+  .card p { font-size: 19px; color: #9fadba; margin-top: 8px; line-height: 1.4; }
+  .bar {
+    margin-top: auto; display: flex; align-items: center; gap: 14px;
+    font: 18px/1 "Cascadia Code", Consolas, monospace; color: #9fadba;
+  }
+  .bar .dot { width: 10px; height: 10px; border-radius: 50%; background: #f2b462; }
+  .btn { padding: 9px 16px; border-radius: 8px; font: 600 17px/1 "Segoe UI", sans-serif; }
+  .btn.primary { background: #f2b462; color: #1a1206; }
+  .btn.ghost { border: 1px solid rgba(255,255,255,.25); color: #e8edf2; }
+  .spacer { flex: 1; }
+  .gh { color: #6b7a88; }
+</style></head>
+<body>
+  <div class="kicker">A plugin for Claude Code</div>
+  <h1>claude-session-handoff</h1>
+  <div class="tag">End a long AI coding session and pick it up later, without losing the thread.</div>
+  <div class="cards">
+    <div class="card"><div class="n">01 · HAND OFF</div><h2>Structured handoffs</h2><p>Decisions, key files and next steps, saved to project memory.</p></div>
+    <div class="card"><div class="n">02 · RECALL</div><h2>Searchable history</h2><p>Every past session indexed on your own machine.</p></div>
+    <div class="card"><div class="n">03 · ALERT</div><h2>Cache alarm</h2><p>On-screen buttons and a phone alert before the cheap window closes.</p></div>
+  </div>
+  <div class="bar">
+    <span class="dot"></span><span>cache 9m · 192k tokens</span>
+    <span class="btn primary">Session handoff</span><span class="btn ghost">Resume</span>
+    <span class="spacer"></span><span class="gh">github.com/David-E-Kay/claude-session-handoff</span>
+  </div>
+</body></html>
