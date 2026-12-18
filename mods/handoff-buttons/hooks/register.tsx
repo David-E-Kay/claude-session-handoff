@@ -38,11 +38,30 @@ let webhook = '' // the discordWebhook option; a change in settings reloads the 
 
 type Engine = Parameters<Hook<'turn.complete'>>[0]
 
-// The newest main-loop entry that wrote cache decides.
-// ponytail: $.fs.read refuses files over 4 MiB, which then fall back to the hour; none in two weeks was that big
-async function readCacheMs($: Engine) {
+const READ_BYTES = 4 * 1024 * 1024 // the most one $.fs.read returns; past it the read rejects
+// The session's transcript, or only its last READ_BYTES with tail; '' when there is none or it can't be read.
+// Long sessions pass 4 MiB (20 MB and 47 MB in a day), so it is read in ranges. A tail's cut first line fails to parse and is skipped.
+// ponytail: a range that cuts a character gives U+FFFD there, which only alters text inside a JSON string
+async function readTranscript($: Engine, tail = false) {
   const path = await read($, transcriptPath)
-  const text = path ? await $.fs.read(path).catch(() => '') : ''
+  if (!path) {
+    return ''
+  }
+  try {
+    const { size } = await $.fs.stat(path)
+    let text = ''
+    for (let at = tail ? Math.max(0, size - READ_BYTES) : 0; at < size; at += READ_BYTES) {
+      text += await $.fs.read(path, { offset: at, length: READ_BYTES })
+    }
+    return text
+  } catch {
+    return ''
+  }
+}
+
+// The newest main-loop entry that wrote cache decides; it sits in the tail.
+async function readCacheMs($: Engine) {
+  const text = await readTranscript($, true)
   for (const line of text.split('\n').reverse()) {
     let entry
     try {
@@ -64,8 +83,7 @@ async function readCacheMs($: Engine) {
 // Whether a main-loop reply in this session's transcript is a handoff, however it was asked for: the button, /session-handoff, or plain words.
 // A /clear starts a new transcript, so the next session starts without one. An unreadable transcript counts as none.
 async function hasHandoff($: Engine) {
-  const path = await read($, transcriptPath)
-  const text = path ? await $.fs.read(path).catch(() => '') : ''
+  const text = await readTranscript($)
   for (const line of text.split('\n')) {
     let entry
     try {
@@ -83,8 +101,7 @@ async function hasHandoff($: Engine) {
 
 // Whether the main loop's newest reply with text is a handoff: that turn wrote one, so Clear is safe, as after the button.
 async function lastReplyIsHandoff($: Engine) {
-  const path = await read($, transcriptPath)
-  const text = path ? await $.fs.read(path).catch(() => '') : ''
+  const text = await readTranscript($, true)
   for (const line of text.split('\n').reverse()) {
     let entry
     try {
@@ -128,8 +145,7 @@ async function desktopRecord($: Engine) {
 // The Discord text: the session's name as the sidebar shows it, else the transcript's newest, and its Remote Control link, which the phone app opens. Either is left out when neither the transcript nor the desktop app has one.
 // The link's id is the Remote Control record's, `cse_` swapped for `session_`.
 async function discordText($: Engine) {
-  const path = await read($, transcriptPath)
-  const text = path ? await $.fs.read(path).catch(() => '') : ''
+  const text = await readTranscript($)
   let title = ''
   let id = ''
   for (const line of text.split('\n')) {

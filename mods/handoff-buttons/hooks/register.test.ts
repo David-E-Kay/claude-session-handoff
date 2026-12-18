@@ -363,15 +363,29 @@ test('a reload sets the alarm again from the last reply', async ($, on) => {
 const cached = (m5: number, h1: number, isSidechain = false) => JSON.stringify({
   type: 'assistant', isSidechain, message: { usage: { cache_creation: { ephemeral_5m_input_tokens: m5, ephemeral_1h_input_tokens: h1 } } },
 })
+// As the engine does: a read whose answer would be over 4 MiB rejects, and offset/length read a range.
+// ponytail: counts characters as bytes; every line here is ASCII but the handoff's dash, which no range cuts
+const MAX_READ = 4 * 1024 * 1024
 function transcript(on: any, lines: () => string[] | undefined) {
-  on('fs.read', (_$: any, e: any) => {
-    const l = e.path.endsWith('T.jsonl') ? lines() : undefined
+  const text = (path: string) => {
+    const l = path.endsWith('T.jsonl') ? lines() : undefined
     if (!l) {
       throw new Error('ENOENT')
     }
-    return { value: l.join('\n') + '\n' }
+    return l.join('\n') + '\n'
+  }
+  on('fs.read', (_$: any, e: any) => {
+    const all = text(e.path)
+    const part = e.offset !== undefined || e.length !== undefined ? all.slice(e.offset ?? 0, (e.offset ?? 0) + (e.length ?? MAX_READ)) : all
+    if (part.length > MAX_READ) {
+      throw new Error('over 4 MiB')
+    }
+    return { value: part }
   })
+  on('fs.stat', (_$: any, e: any) => ({ value: { kind: 'file', size: text(e.path).length, mtimeMs: 0, isLink: false } }))
 }
+// A long session's bulk, which takes its transcript past what one read returns.
+const bulk = () => JSON.stringify({ type: 'progress', pad: 'x'.repeat(MAX_READ + 1000) })
 
 test('a 5-minute cache: the line counts down from 5, with no alarm and no cooling button', async ($, on) => {
   const clock = mock.clock(on, { now: 1_000_000 })
@@ -450,6 +464,17 @@ test('no alarm, Discord included, when work goes on after a handoff', { options:
   expect(sent.posts).toEqual([])
 })
 
+test('over 4 MiB, no alarm once work goes on after a handoff', async ($, on) => {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  const sent = engine(on, 200_000)
+  // The handoff sits in the first 4 MiB, the work after it past them.
+  transcript(on, () => [handedOff(), bulk(), said('Done.'), cached(0, 900)])
+  await $.classic.SessionStart({ source: 'resume', transcript_path: 'T.jsonl' })
+  await $.turn.complete(reply())
+  await clock.advance(50 * MIN)
+  expect(sent.toasts).toEqual([])
+})
+
 test('a subagent quoting the marker is not a handoff', async ($, on) => {
   const clock = mock.clock(on, { now: 1_000_000 })
   const sent = engine(on, 200_000)
@@ -507,6 +532,29 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const ui = await $.ui.mount({ ...BAND, surface })
     expect(await ui.find({ key: 'clear' })).toBeUndefined()
     expect(await ui.find({ key: 'handoff' })).toBeDefined()
+  })
+
+  // The sessions that reach the handoff bar are the long ones, whose transcripts pass 4 MiB.
+  test(`${surface}: over 4 MiB, a handoff asked for without the button brings up clear`, async ($, on) => {
+    mock.clock(on, { now: 1_000_000 })
+    engine(on, 200_000)
+    transcript(on, () => [bulk(), said('Stopping at a natural break.'), handedOff()])
+    await $.classic.SessionStart({ source: 'resume', transcript_path: 'T.jsonl' })
+    await $.prompt.submit({ text: '/session-handoff' })
+    await $.turn.complete(reply())
+    const ui = await $.ui.mount({ ...BAND, surface })
+    expect(await ui.find({ key: 'handoff' })).toBeUndefined()
+    expect(await ui.find({ key: 'clear' })).toBeDefined()
+  })
+
+  test(`${surface}: over 4 MiB, reopened after a handoff shows clear`, async ($, on) => {
+    mock.clock(on, { now: 10_000_000 })
+    engine(on, 200_000)
+    transcript(on, () => [bulk(), said('Stopping at a natural break.'), handedOff()])
+    await $.classic.SessionStart({ source: 'resume', transcript_path: 'T.jsonl', seconds_since_last_response: 120 * 60 })
+    const ui = await $.ui.mount({ ...BAND, surface })
+    expect(await ui.find({ key: 'handoff' })).toBeUndefined()
+    expect(await ui.find({ key: 'clear' })).toBeDefined()
   })
 
   test(`${surface}: a subagent quoting the marker does not bring up clear`, async ($, on) => {
@@ -584,6 +632,12 @@ const desktop = (on: any, record: object, lines: string[]) => {
       return { value: lines.join('\n') + '\n' }
     }
     throw new Error('ENOENT')
+  })
+  on('fs.stat', (_$: any, e: any) => {
+    if (!e.path.endsWith('T.jsonl')) {
+      throw new Error('ENOENT')
+    }
+    return { value: { kind: 'file', size: (lines.join('\n') + '\n').length, mtimeMs: 0, isLink: false } }
   })
 }
 
